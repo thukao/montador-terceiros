@@ -315,7 +315,7 @@ build_ffmpeg() {
     --extra-ldflags="-L$PREFIX/lib $LDFLAGS" --extra-ldexeflags='-Wl,-rpath,\$$ORIGIN' \
     --extra-libs="-lc++_static -lc++abi -lm" \
     --enable-gpl --enable-version3 --disable-autodetect --enable-shared --disable-static --enable-pic \
-    --disable-doc --disable-ffplay --disable-debug \
+    --disable-doc --disable-ffplay --disable-debug --disable-stripping \
     --enable-pthreads --enable-zlib --enable-iconv --enable-jni --enable-mediacodec --disable-indev=android_camera \
     --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libvpx --enable-libdav1d \
     --enable-libmp3lame --enable-libopus --enable-libzimg --enable-libfreetype --enable-libharfbuzz --enable-whisper ||
@@ -332,7 +332,8 @@ build "$FFMPEG" "$({ printf '%s\n' "${LIBS[@]}" "$FFMPEG"; declare -f; } | sha25
 # --- Conferência ------------------------------------------------------------
 log "conferindo"
 # Os encoders, decoders e filtros estão nas bibliotecas: confere pela tabela de
-# símbolos antes do strip (os ff_* são locais e saem nele). A saída vai para
+# símbolos antes do strip (os ff_* são locais e saem nele; por isso o
+# --disable-stripping no configure: o make install tiraria). A saída vai para
 # uma variável antes do grep: com pipefail, um grep -q que acha e sai cedo
 # mataria o readelf por SIGPIPE. O binário só roda no aparelho; lá o
 # conferir-aparelho.sh confere de verdade.
