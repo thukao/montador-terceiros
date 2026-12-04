@@ -1,0 +1,6 @@
+{
+  "entrada": "index.mjs",
+  "cookie": "sessao",
+  "inspecionavel": true,
+  "protegidos": ["segredo"]
+}

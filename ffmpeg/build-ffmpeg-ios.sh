@@ -80,6 +80,9 @@ RANLIB=$(xcrun --sdk "$SDK" -f ranlib)
 STRIP=$(xcrun --sdk "$SDK" -f strip)
 NM=$(xcrun --sdk "$SDK" -f nm)
 export CC CXX AR RANLIB
+# O preprocessador do autoconf ($CC -E) só recebe o CPPFLAGS: sem o SDK aqui ele
+# não acha o string.h e o LAME troca o memcpy por bcopy.
+export CPPFLAGS="-target $ALVO -isysroot $SYSROOT"
 export CFLAGS="-target $ALVO -isysroot $SYSROOT -O2"
 export CXXFLAGS="$CFLAGS"
 export LDFLAGS="-target $ALVO -isysroot $SYSROOT"
@@ -116,7 +119,7 @@ cpp_args = ['-O2']
 [properties]
 pkg_config_libdir = '$PREFIX/lib/pkgconfig'
 MESON
-MESON=(env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CXXFLAGS -u LDFLAGS
+MESON=(env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CPPFLAGS -u CXXFLAGS -u LDFLAGS
   meson setup --cross-file "$CROSS" --prefix "$PREFIX" --libdir lib --buildtype release --default-library static
   --wrap-mode nodownload)
 AUTOCONF=(--prefix="$PREFIX" --host=aarch64-apple-darwin --disable-shared --enable-static --with-pic --disable-dependency-tracking)
