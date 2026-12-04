@@ -277,10 +277,12 @@ build_ffmpeg() {
   # O fonte volta ao commit: as mudanças abaixo entram de novo a cada compilação.
   git checkout -q -- . && git clean -qfdx -e .montador-fonte
   muda_fonte_ffmpeg
+  # O iconv (conversão do texto das legendas, -sub_charenc) vem da libiconv do
+  # iOS; o configure acha a função, mas não põe a biblioteca na ligação.
   ./configure --prefix="$PREFIX" --enable-cross-compile --target-os=darwin --arch=aarch64 \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" --sysroot="$SYSROOT" \
     --extra-cflags="-target $ALVO -I$PREFIX/include" --extra-cxxflags="-target $ALVO" \
-    --extra-objcflags="-target $ALVO" --extra-ldflags="-target $ALVO -L$PREFIX/lib" --extra-libs="-lc++" \
+    --extra-objcflags="-target $ALVO" --extra-ldflags="-target $ALVO -L$PREFIX/lib" --extra-libs="-lc++ -liconv" \
     --pkg-config=pkg-config --pkg-config-flags=--static --install-name-dir='@rpath' \
     --disable-autodetect --enable-shared --disable-static --enable-pic \
     --disable-doc --disable-ffplay --disable-avdevice --disable-network --disable-debug --disable-stripping \

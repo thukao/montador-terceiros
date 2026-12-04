@@ -15,6 +15,7 @@ on:
       - ffmpeg/ffexec/**
       - ffmpeg/teste/**
       - host/**
+      - canvas/**
       - .github/workflows/ios.yml
 
 permissions:
@@ -317,3 +318,183 @@ jobs:
             Host*.ips
           if-no-files-found: ignore
           retention-days: 7
+
+  # O Skia do canvas, por fatia, sem esperar o Node: deixa o ccache pronto para
+  # o job canvas, que compila de novo (do ccache) e liga o addon no NodeMobile.
+  skia:
+    name: Skia (${{ matrix.fatia }})
+    runs-on: macos-26
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        fatia: [aparelho, simulador]
+    concurrency:
+      group: ios-skia-${{ matrix.fatia }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Xcode
+        id: xcode
+        run: echo "versao=$(xcodebuild -version | tr '\n' ' ' | tr -s ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      # O canvas já compilado com este script e este Xcode: nada a adiantar.
+      - uses: actions/cache/restore@v4
+        id: pronto
+        with:
+          path: saida
+          key: canvas-ios-saida-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ steps.xcode.outputs.versao }}
+          lookup-only: true
+
+      - name: Ferramentas
+        if: steps.pronto.outputs.cache-hit != 'true'
+        run: |
+          brew install -q ccache ninja
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v4
+        if: steps.pronto.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: skia-ios-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            skia-ios-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-
+            skia-ios-${{ matrix.fatia }}-
+
+      - name: Compilar o Skia
+        if: steps.pronto.outputs.cache-hit != 'true'
+        run: |
+          ccache --max-size=2G
+          ccache --zero-stats
+          canvas/build-canvas-ios.sh "$RUNNER_TEMP/canvas-work" - saida "${{ matrix.fatia }}"
+
+      - uses: actions/cache/save@v4
+        if: always() && steps.pronto.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: skia-ios-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ github.run_id }}
+
+  # O @napi-rs/canvas para o iOS: o Skia de novo (do ccache do job skia) e o
+  # addon em Rust ligado no NodeMobile da mesma fatia.
+  canvas:
+    name: Canvas (${{ matrix.fatia }})
+    needs: [node, skia]
+    runs-on: macos-26
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        fatia: [aparelho, simulador]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Xcode
+        id: xcode
+        run: echo "versao=$(xcodebuild -version | tr '\n' ' ' | tr -s ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: pronto
+        with:
+          path: saida
+          key: canvas-ios-saida-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ steps.xcode.outputs.versao }}
+
+      - uses: actions/download-artifact@v5
+        if: steps.pronto.outputs.cache-hit != 'true'
+        with:
+          name: node-ios-${{ matrix.fatia }}
+          path: partes
+
+      - name: Ferramentas
+        if: steps.pronto.outputs.cache-hit != 'true'
+        run: |
+          brew install -q ccache ninja
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v4
+        if: steps.pronto.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: skia-ios-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            skia-ios-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-
+            skia-ios-${{ matrix.fatia }}-
+
+      - name: Compilar
+        if: steps.pronto.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p node
+          tar -C node -xf "partes/node-ios-${{ matrix.fatia }}.tar"
+          ccache --max-size=2G
+          ccache --zero-stats
+          canvas/build-canvas-ios.sh "$RUNNER_TEMP/canvas-work" node saida "${{ matrix.fatia }}"
+
+      - uses: actions/cache/save@v4
+        if: steps.pronto.outputs.cache-hit != 'true'
+        with:
+          path: saida
+          key: canvas-ios-saida-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ steps.xcode.outputs.versao }}
+
+      - run: tar -C saida -cf "canvas-ios-${{ matrix.fatia }}.tar" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-ios-${{ matrix.fatia }}
+          path: canvas-ios-${{ matrix.fatia }}.tar
+          retention-days: 7
+
+  # O canvas de ponta a ponta no Node do iOS, no simulador do iPhone, com o
+  # JavaScript do pacote npm da mesma versão (conferido pelo SHA-512).
+  canvas-teste:
+    name: Canvas no simulador
+    needs: [node, canvas]
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CANVAS_NPM: https://registry.npmjs.org/@napi-rs/canvas/-/canvas-1.0.9.tgz
+      CANVAS_SHA512: QviPdJImDi/jMAvBfqaw+19BndMd/sizXVW3NnpMd3VJGz++QXkOHcP9kWR/smHG0hNjHeyuHFyrx/5lD0oNcQ==
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: node-ios-simulador
+          path: partes
+      - uses: actions/download-artifact@v5
+        with:
+          name: canvas-ios-simulador
+          path: partes
+
+      - name: Montar
+        run: |
+          T="$RUNNER_TEMP/teste-canvas"
+          mkdir -p "$T/Frameworks" node cv
+          tar -C node -xf partes/node-ios-simulador.tar
+          tar -C cv -xf partes/canvas-ios-simulador.tar
+          cp -R node/NodeMobile.framework cv/NapiCanvas.framework "$T/Frameworks/"
+          SYSROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.4-simulator -isysroot "$SYSROOT" \
+            ffmpeg/teste/node-cli.c -F "$T/Frameworks" -framework NodeMobile \
+            -Wl,-rpath,@executable_path/Frameworks -o "$T/node-cli"
+          curl -fsSL --retry 3 -o canvas.tgz "$CANVAS_NPM"
+          got=$(openssl dgst -sha512 -binary canvas.tgz | base64)
+          [ "$got" = "$CANVAS_SHA512" ] || { echo "o pacote npm do canvas não confere: $got" >&2; exit 1; }
+          mkdir -p "$T/pacote"
+          tar -xzf canvas.tgz -C "$T/pacote" --strip-components 1
+          cp canvas/teste/canvas.test.mjs "$T/"
+          for f in "$T"/Frameworks/*.framework; do codesign -f -s - "$f/$(basename "$f" .framework)"; done
+          codesign -f -s - "$T/node-cli"
+          echo "T=$T" >> "$GITHUB_ENV"
+
+      - name: Simulador
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for rt, xs in sorted(d.items(), reverse=True) if "iOS" in rt for x in xs if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Testar
+        run: |
+          xcrun simctl spawn "$UDID" "$T/node-cli" "$T/canvas.test.mjs" \
+            "$T/pacote" "$T/Frameworks/NapiCanvas.framework/NapiCanvas"
