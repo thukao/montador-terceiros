@@ -8,20 +8,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 
 const [pacote, binario] = process.argv.slice(2);
 assert.ok(pacote && binario, 'uso: canvas.test.mjs <pacote @napi-rs/canvas> <NapiCanvas>');
 // O carregador do pacote faz require() do caminho em NAPI_RS_NATIVE_LIBRARY_PATH,
-// e o require só trata como addon o que termina em .node: um link com esse nome.
-let addon = binario;
-if (!binario.endsWith('.node')) {
-  addon = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-')), 'canvas.node');
-  fs.symlinkSync(binario, addon);
+// e o require só trata como addon o que termina em .node (um link com esse nome
+// não serve: o require segue o link e olha o nome do arquivo de verdade). O
+// addon entra já carregado no cache do require, pelo caminho real.
+const require = createRequire(import.meta.url);
+const addon = fs.realpathSync(binario);
+if (!addon.endsWith('.node')) {
+  const Module = require('node:module');
+  const m = new Module(addon);
+  m.filename = addon;
+  process.dlopen(m, addon);
+  m.loaded = true;
+  Module._cache[addon] = m;
 }
 process.env.NAPI_RS_NATIVE_LIBRARY_PATH = addon;
-const { createCanvas, GlobalFonts, loadImage } = createRequire(import.meta.url)(path.resolve(pacote));
+const { createCanvas, GlobalFonts, loadImage } = require(path.resolve(pacote));
 
 const pixel = (ctx, x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
 const acesos = (ctx, w, h, limite = 128) => {

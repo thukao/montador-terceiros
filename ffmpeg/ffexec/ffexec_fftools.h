@@ -34,6 +34,10 @@
 #include "libavutil/log.h"
 #include "libavutil/ffexec.h"
 
+/* O main das fftools, já com o nome novo: o FFmpeg compila com
+ * -Werror=missing-prototypes, e main era a única função sem protótipo. */
+int ffexec_main(int argc, char **argv);
+
 #undef stdout
 #undef stderr
 #define stdout avpriv_ffexec_stdout()
