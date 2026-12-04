@@ -66,6 +66,8 @@ export CXX="$TC/bin/${TRIPLE}${API}-clang++"
 export AS="$CC"
 export AR="$TC/bin/llvm-ar" NM="$TC/bin/llvm-nm" RANLIB="$TC/bin/llvm-ranlib" STRIP="$TC/bin/llvm-strip"
 export LD="$TC/bin/ld.lld"
+# Há partes que chamam as ferramentas do LLVM pelo nome (o SVT-AV1 chama o llvm-ar).
+export PATH="$TC/bin:$PATH"
 # Tudo com -fPIC: as partes entram nas bibliotecas compartilhadas do FFmpeg.
 # Páginas de 16 KB: o Android 15 em diante pode usá-las, e o Google Play exige.
 export CFLAGS="-O2 -fPIC"
