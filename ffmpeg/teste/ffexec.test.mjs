@@ -60,7 +60,7 @@ test('os encoders e filtros do iPhone, sem os GPL', async () => {
   for (const name of ['h264_videotoolbox', 'hevc_videotoolbox', 'aac_at', 'libopus', 'libmp3lame']) assert.match(e.stdout, new RegExp(` ${name} `));
   assert.doesNotMatch(e.stdout, / libx26[45] /);
   const f = await run('ffmpeg', ['-hide_banner', '-filters']);
-  for (const name of ['whisper', 'zscale', 'drawtext', 'silencedetect', 'scdet', 'lut3d']) assert.match(f.stdout, new RegExp(` ${name} `));
+  for (const name of ['whisper', 'zscale', 'drawtext', 'silencedetect', 'scdet', 'lut3d', 'quadwarp']) assert.match(f.stdout, new RegExp(` ${name} `));
   for (const name of ['perspective', 'hqdn3d', 'delogo']) assert.doesNotMatch(f.stdout, new RegExp(` ${name} `));
 });
 
@@ -178,6 +178,133 @@ test('cada execução começa limpa: uma cópia reaproveitada não herda nada', 
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).format.nb_streams, 2);
   }
+});
+
+// --- quadwarp ---------------------------------------------------------------
+// O modelo do filtro: a homografia do quadrado unitário para os cantos, a
+// coordenada na imagem arredondada para 1/256 de pixel e a interpolação em
+// inteiros. Ele foi comparado com o perspective (sense=destination) do FFmpeg
+// GPL em centenas de cantos sem diferir em nenhum pixel; aqui o quadwarp
+// compilado tem que dar exatamente o mesmo.
+function squareToQuad([x0, y0, x1, y1, x2, y2, x3, y3]) {
+  const sx = x0 - x1 + x3 - x2;
+  const sy = y0 - y1 + y3 - y2;
+  let g = 0, h = 0;
+  if (sx !== 0 || sy !== 0) {
+    const dx1 = x1 - x3, dx2 = x2 - x3, dy1 = y1 - y3, dy2 = y2 - y3;
+    const det = dx1 * dy2 - dx2 * dy1;
+    g = (sx * dy2 - dx2 * sy) / det;
+    h = (dx1 * sy - sx * dy1) / det;
+  }
+  return [x1 - x0 + g * x1, x2 - x0 + h * x2, x0, y1 - y0 + g * y1, y2 - y0 + h * y2, y0, g, h, 1];
+}
+
+function invert3([a, b, c, d, e, f, g, h, i]) {
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+/** Um quadro RGBA levado pelos cantos, plano a plano. */
+function warpModel(rgba, w, h, corners) {
+  const m = invert3(squareToQuad(corners));
+  const out = Buffer.alloc(w * h * 4);
+  const clip = (k, n) => Math.min(Math.max(k, 0), n - 1);
+  const lim = (q, n) => (q >= -256 ? Math.min(q, n * 256) : -256);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const den = m[6] * x + m[7] * y + m[8];
+      const U = Math.floor(lim(((m[0] * x + m[1] * y + m[2]) / den) * w * 256 + 0.5, w)) + 256;
+      const V = Math.floor(lim(((m[3] * x + m[4] * y + m[5]) / den) * h * 256 + 0.5, h)) + 256;
+      const fx = U & 255, fy = V & 255, ix = (U >> 8) - 1, iy = (V >> 8) - 1;
+      const l = clip(ix, w), r = clip(ix + 1, w), t = clip(iy, h), b = clip(iy + 1, h);
+      for (let ch = 0; ch < 4; ch++) {
+        const p = (xx, yy) => rgba[(yy * w + xx) * 4 + ch];
+        const top = p(l, t) * (256 - fx) + p(r, t) * fx;
+        const bot = p(l, b) * (256 - fx) + p(r, b) * fx;
+        out[(y * w + x) * 4 + ch] = (top * (256 - fy) + bot * fy + (1 << 15)) >> 16;
+      }
+    }
+  return out;
+}
+
+const QW = 97, QH = 61;
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+}
+const qwInput = (() => {
+  const rnd = seeded(987654321);
+  const b = Buffer.alloc(QW * QH * 4);
+  for (let i = 0; i < b.length; i++) b[i] = Math.floor(rnd() * 256);
+  return b;
+})();
+
+async function quadwarp(frames, filter) {
+  const p = start('ffmpeg', [
+    '-hide_banner', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${QW}x${QH}`, '-r', '25', '-i', 'pipe:0',
+    '-vf', `format=gbrap,${filter},format=rgba`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-',
+  ], { stdin: true });
+  p.input.end(Buffer.concat(frames));
+  const [code, out, err] = await Promise.all([p.exited, collect(p.out), collect(p.err)]);
+  assert.equal(code, 0, err.toString());
+  return out;
+}
+
+const qwArgs = (c) => ['x0', 'y0', 'x1', 'y1', 'x2', 'y2', 'x3', 'y3'].map((n, i) => `${n}=${c[i]}`).join(':');
+
+function firstDiff(a, b) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return { pixel: Math.floor(i / 4) % (QW * QH), canal: i % 4, filtro: a[i], modelo: b[i] };
+  return null;
+}
+
+test('quadwarp: o mesmo pixel do modelo (e do perspective), em cantos fixos e aleatórios', async () => {
+  const r2 = (v) => Math.round(v * 1000) / 1000;
+  const cases = [
+    [0, 0, QW, 0, 0, QH, QW, QH],
+    [0.5, 0.25, QW + 0.5, 0.25, 0.5, QH + 0.25, QW + 0.5, QH + 0.25],
+    [-40, -40, -20, -40, -40, -20, -20, -20],
+    [3, 2, QW - 9, 6, 1, QH - 3, QW - 2, QH - 11],
+  ];
+  const rnd = seeded(20261204);
+  for (let n = 0; n < 24; n++) {
+    const t = (rnd() - 0.5) * 4, k = 0.3 + rnd() * 1.8, ox = (rnd() - 0.5) * QW, oy = (rnd() - 0.5) * QH;
+    const at = (x, y) => [
+      r2(QW / 2 + ox + k * ((x - QW / 2) * Math.cos(t) - (y - QH / 2) * Math.sin(t))),
+      r2(QH / 2 + oy + k * ((x - QW / 2) * Math.sin(t) + (y - QH / 2) * Math.cos(t))),
+    ];
+    let c = [...at(0, 0), ...at(QW, 0), ...at(0, QH), ...at(QW, QH)];
+    if (n % 2) c = c.map((v, i) => r2(v + (rnd() - 0.5) * (i % 2 ? QH : QW) * 0.25));
+    cases.push(c);
+  }
+  for (const c of cases) {
+    const got = await quadwarp([qwInput], `quadwarp=${qwArgs(c)}`);
+    const want = warpModel(qwInput, QW, QH, c);
+    assert.equal(got.length, want.length);
+    assert.equal(firstDiff(got, want), null, `cantos ${c.join(',')}`);
+  }
+});
+
+test('quadwarp: eval=frame conta o quadro a partir de 1', async () => {
+  // O quadro k (in = k) vai k − 1 px para a direita e (k − 1)/4 px para baixo.
+  const filter = "quadwarp=x0='in-1':y0='(in-1)/4':x1='W+in-1':y1='(in-1)/4':x2='in-1':y2='H+(in-1)/4':x3='W+in-1':y3='H+(in-1)/4':eval=frame";
+  const n = 4;
+  const got = await quadwarp(Array(n).fill(qwInput), filter);
+  assert.equal(got.length, n * QW * QH * 4);
+  for (let k = 1; k <= n; k++) {
+    const d = k - 1;
+    const want = warpModel(qwInput, QW, QH, [d, d / 4, QW + d, d / 4, d, QH + d / 4, QW + d, QH + d / 4]);
+    assert.equal(firstDiff(got.subarray((k - 1) * want.length, k * want.length), want), null, `quadro ${k}`);
+  }
+});
+
+test('quadwarp: cantos que não formam quadrilátero falham com mensagem', async () => {
+  const p = start('ffmpeg', [
+    '-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32:duration=0.1', '-vf', 'format=gbrap,quadwarp=x1=0:y1=0:x3=0:y3=H', '-f', 'null', '-',
+  ]);
+  const [code, , err] = await Promise.all([p.exited, collect(p.out), collect(p.err)]);
+  assert.notEqual(code, 0);
+  assert.match(err.toString(), /não formam um quadrilátero/);
 });
 
 test('VideoToolbox no simulador (só informa)', async (t) => {

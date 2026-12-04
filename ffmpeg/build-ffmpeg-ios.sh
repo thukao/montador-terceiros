@@ -271,6 +271,17 @@ muda_fonte_ffmpeg() {
     END { if (!inc || mapped != 2) exit 1 }
   ' libavformat/file.c > libavformat/file.c.novo || { echo "libavformat/file.c mudou" >&2; exit 1; }
   mv libavformat/file.c.novo libavformat/file.c
+  # O quadwarp (ffexec/vf_quadwarp.c, LGPL): o transform do clip no export,
+  # que no desktop vai pelo perspective (GPL, fora daqui).
+  cp "$FFEXEC/vf_quadwarp.c" libavfilter/
+  awk '
+    { print }
+    $0 == "extern const FFFilter ff_vf_rotate;" { print "extern const FFFilter ff_vf_quadwarp;"; n++ }
+    END { if (n != 1) exit 1 }
+  ' libavfilter/allfilters.c > libavfilter/allfilters.c.novo || { echo "libavfilter/allfilters.c mudou" >&2; exit 1; }
+  mv libavfilter/allfilters.c.novo libavfilter/allfilters.c
+  grep -qE '^OBJS-\$\(CONFIG_ROTATE_FILTER\) +\+= vf_rotate\.o$' libavfilter/Makefile || { echo "libavfilter/Makefile mudou" >&2; exit 1; }
+  printf '\n# ffexec (build-ffmpeg-ios.sh)\nOBJS-$(CONFIG_QUADWARP_FILTER) += vf_quadwarp.o\n' >> libavfilter/Makefile
 }
 
 build_ffmpeg() {
@@ -335,7 +346,7 @@ for entry in "${LIBS[@]}"; do
   build "$entry" "$(field "$entry" 4)"
 done
 # O FFmpeg é refeito quando qualquer parte ou o executor muda.
-build "$FFMPEG" "$({ printf '%s\n' "${LIBS[@]}" "$FFMPEG"; declare -f; cat "$FFEXEC"/ffexec.h "$FFEXEC"/ffexec.c "$FFEXEC"/ffexec_fftools.h; } | sha)"
+build "$FFMPEG" "$({ printf '%s\n' "${LIBS[@]}" "$FFMPEG"; declare -f; cat "$FFEXEC"/ffexec.h "$FFEXEC"/ffexec.c "$FFEXEC"/ffexec_fftools.h "$FFEXEC"/vf_quadwarp.c; } | sha)"
 
 # --- Frameworks -------------------------------------------------------------
 log "montando os frameworks"
@@ -429,7 +440,7 @@ check_syms() { # <lib> <tem|não-tem> <símbolos...>
 }
 check_syms avcodec tem ff_h264_videotoolbox_encoder ff_hevc_videotoolbox_encoder ff_aac_at_encoder \
   ff_libdav1d_decoder ff_libmp3lame_encoder ff_libopus_encoder ff_h264_decoder ff_hevc_decoder ff_aac_encoder
-check_syms avfilter tem ff_af_whisper ff_vf_zscale ff_vf_drawtext ff_vf_overlay ff_af_silencedetect ff_vf_scdet ff_vf_lut3d
+check_syms avfilter tem ff_af_whisper ff_vf_zscale ff_vf_drawtext ff_vf_overlay ff_af_silencedetect ff_vf_scdet ff_vf_lut3d ff_vf_quadwarp
 check_syms avfilter não-tem ff_vf_perspective ff_vf_hqdn3d ff_vf_eq ff_vf_delogo ff_vf_boxblur ff_vf_smartblur ff_vf_cropdetect
 # Os ganchos do executor: exportados pela libavutil e usados pelas outras.
 exp=$("$NM" -gU "$FW/libavutil.framework/libavutil")
