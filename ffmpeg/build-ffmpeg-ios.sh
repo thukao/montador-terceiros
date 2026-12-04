@@ -312,6 +312,14 @@ H
   extra="-include $FFEXEC/ffexec_fftools.h -Dmain=ffexec_main"
   # shellcheck disable=SC2086
   make -j"$JOBS" "CFLAGS-ffmpeg=$extra" "CFLAGS-ffprobe=$extra" $objs_ffmpeg $objs_ffprobe
+  # Toda thread do próprio FFmpeg passa pelo executor: só o ffexec.o chama o
+  # pthread_create de verdade. (O dav1d, estático dentro da libavcodec, cria as
+  # dele direto: o log delas, sem a execução, cai no log do app.) Conferido aqui,
+  # onde estão os objetos; falhou, o FFmpeg não fica marcado como compilado.
+  local diretos
+  diretos=$(find . -name '*.o' ! -path './libavutil/ffexec.o' -exec "$NM" -A -u {} + | grep -E '[: ]_pthread_create$' || true)
+  [ -z "$diretos" ] || { printf 'o FFmpeg ainda chama o pthread_create direto:\n%s\n' "$diretos" >&2; exit 1; }
+  "$NM" -A -u libavutil/ffexec.o | grep -qE '[: ]_pthread_create$' || { echo "a conferência do pthread_create não acha nem o do ffexec.o" >&2; exit 1; }
   mkdir -p "$PREFIX/fftools"
   echo "$objs_ffmpeg" > "$PREFIX/fftools/ffmpeg.objs"
   echo "$objs_ffprobe" > "$PREFIX/fftools/ffprobe.objs"
@@ -432,7 +440,6 @@ und=$("$NM" -u "$FW/libavformat.framework/libavformat")
 grep -qx '_avpriv_ffexec_fd' <<< "$und" || { echo "o libavformat não usa o avpriv_ffexec_fd (o pipe: sem a mudança)" >&2; exit 1; }
 und=$("$NM" -u "$FW/libavcodec.framework/libavcodec")
 grep -qx '_avpriv_ffexec_pthread_create' <<< "$und" || { echo "o libavcodec cria threads sem o avpriv_ffexec_pthread_create" >&2; exit 1; }
-if grep -qx '_pthread_create' <<< "$und"; then echo "o libavcodec ainda chama o pthread_create direto" >&2; exit 1; fi
 
 ours=" "
 for d in "$FW"/*.framework; do ours="$ours$(basename "$d" .framework) "; done
