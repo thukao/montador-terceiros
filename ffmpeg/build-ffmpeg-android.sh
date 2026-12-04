@@ -307,12 +307,14 @@ build_ffmpeg() {
   # As bibliotecas do FFmpeg saem sem versão no nome (o configure faz isso no
   # Android): o APK só leva arquivos lib*.so. O ffmpeg e o ffprobe as acham na
   # própria pasta ($ORIGIN), que no app é a pasta das bibliotecas nativas. O
-  # \$$ vira \$ no Makefile e $ no shell do link.
+  # $ORIGIN vai num arquivo de resposta do clang (@arquivo), lido sem passar
+  # por shell nem make: escrito direto na opção, o eval do configure o apagava.
+  printf '%s\n' '-Wl,-rpath,$ORIGIN' > "$PREFIX/rpath-origin.rsp"
   ./configure --prefix="$PREFIX" --target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --nm="$NM" --ranlib="$RANLIB" --strip="$STRIP" \
     --pkg-config=pkg-config --pkg-config-flags=--static \
     --extra-cflags="-I$PREFIX/include $CFLAGS" \
-    --extra-ldflags="-L$PREFIX/lib $LDFLAGS" --extra-ldexeflags='-Wl,-rpath,\$$ORIGIN' \
+    --extra-ldflags="-L$PREFIX/lib $LDFLAGS" --extra-ldexeflags="@$PREFIX/rpath-origin.rsp" \
     --extra-libs="-lc++_static -lc++abi -lm" \
     --enable-gpl --enable-version3 --disable-autodetect --enable-shared --disable-static --enable-pic \
     --disable-doc --disable-ffplay --disable-debug --disable-stripping \
@@ -383,7 +385,7 @@ for f in "$OUT"/bin/* "$OUT"/lib/*.so; do
 done
 for exe in ffmpeg ffprobe; do
   dyn=$("$READELF" -d "$OUT/bin/$exe")
-  grep -qE '(RUNPATH|RPATH).*\[\$ORIGIN\]' <<< "$dyn" || { echo "$exe sem o RUNPATH \$ORIGIN" >&2; exit 1; }
+  grep -qE '(RUNPATH|RPATH).*\[\$ORIGIN\]' <<< "$dyn" || { echo "$exe sem o RUNPATH \$ORIGIN: $(grep -E 'RUNPATH|RPATH' <<< "$dyn" || echo nenhum)" >&2; exit 1; }
 done
 
 cp -R "$PREFIX/licencas" "$OUT/licencas"
