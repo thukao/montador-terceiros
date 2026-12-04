@@ -24,9 +24,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: android-${{ github.ref }}
-
 env:
   NDK_VERSION: 30.0.16248370 # NDK r30
 
@@ -36,6 +33,9 @@ jobs:
     if: github.event_name == 'push' || inputs.node
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    # Uma compilação do Node por vez; a seguinte espera e parte do ccache dela.
+    concurrency:
+      group: android-node-${{ github.ref }}
     steps:
       - uses: actions/checkout@v5
 
@@ -81,6 +81,11 @@ jobs:
     if: github.event_name == 'push' || inputs.ffmpeg
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    # Um push novo cancela a compilação do FFmpeg em andamento; o que já
+    # compilou fica no cache (o save roda mesmo cancelado).
+    concurrency:
+      group: android-ffmpeg-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
 
