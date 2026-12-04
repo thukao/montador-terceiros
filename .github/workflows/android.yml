@@ -1,0 +1,160 @@
+# Compila o Node.js e o FFmpeg para Android (arm64-v8a, Android 10+) e publica
+# os dois numa Release deste repositório. Roda quando alguém pede (Actions →
+# Android → Run workflow) ou quando um script muda.
+name: Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      node:
+        description: Compilar o Node.js
+        type: boolean
+        default: true
+      ffmpeg:
+        description: Compilar o FFmpeg
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - node/**
+      - ffmpeg/**
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+
+env:
+  NDK_VERSION: 30.0.16248370 # NDK r30
+
+jobs:
+  node:
+    name: Node.js
+    if: github.event_name == 'push' || inputs.node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: NDK e ccache
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      # O ccache vai para o cache do GitHub mesmo quando a compilação falha: a
+      # rodada seguinte retoma de onde parou.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: node-ccache-${{ hashFiles('node/build-node-android.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            node-ccache-${{ hashFiles('node/build-node-android.sh') }}-
+            node-ccache-
+
+      - name: Compilar
+        run: |
+          ccache --max-size=4G
+          ccache --zero-stats
+          node/build-node-android.sh "$RUNNER_TEMP/node-work" saida/node
+          ccache --show-stats
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: node-ccache-${{ hashFiles('node/build-node-android.sh') }}-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-android-arm64
+          path: saida/node
+          retention-days: 7
+
+  ffmpeg:
+    name: FFmpeg
+    if: github.event_name == 'push' || inputs.ffmpeg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: NDK e ferramentas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake meson ninja-build pkg-config autoconf automake libtool
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # As partes já compiladas (com a versão e a receita de cada uma) vão para
+      # o cache mesmo quando a rodada falha: a seguinte só refaz o que falta.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-work/prefix-arm64-v8a
+          key: ffmpeg-android-${{ hashFiles('ffmpeg/build-ffmpeg-android.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            ffmpeg-android-${{ hashFiles('ffmpeg/build-ffmpeg-android.sh') }}-
+            ffmpeg-android-
+
+      - name: Compilar
+        run: ffmpeg/build-ffmpeg-android.sh "$RUNNER_TEMP/ffmpeg-work" saida/ffmpeg
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/ffmpeg-work/prefix-arm64-v8a
+          key: ffmpeg-android-${{ hashFiles('ffmpeg/build-ffmpeg-android.sh') }}-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-android-arm64
+          path: saida/ffmpeg
+          retention-days: 7
+
+  release:
+    name: Release
+    needs: [node, ffmpeg]
+    if: needs.node.result == 'success' && needs.ffmpeg.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: partes
+
+      - name: Pacotes e Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node_version=$(sed -n 's/^VERSION=//p' node/build-node-android.sh)
+          ffmpeg_version=$(sed -n 's/^FFMPEG="ffmpeg|[^|]*|\([^|]*\)|.*/\1/p' ffmpeg/build-ffmpeg-android.sh)
+          mkdir -p pacotes
+          # O artefato do Actions perde o bit de execução.
+          chmod +x partes/node-android-arm64/node partes/ffmpeg-android-arm64/bin/*
+          tar -C partes/node-android-arm64 -cJf "pacotes/node-$node_version-android-arm64.tar.xz" .
+          tar -C partes/ffmpeg-android-arm64 -cJf "pacotes/ffmpeg-$ffmpeg_version-android-arm64.tar.xz" .
+          (cd pacotes && sha256sum *.tar.xz > SHA256SUMS.txt)
+          tag="android-arm64-r${GITHUB_RUN_NUMBER}"
+          {
+            echo "Node.js $node_version e FFmpeg $ffmpeg_version para Android (arm64-v8a, Android 10 ou mais novo),"
+            echo "compilados pelos scripts deste repositório no commit $GITHUB_SHA (rodada $GITHUB_RUN_ID)."
+            echo
+            echo "O FFmpeg é distribuído sob a GPLv3: o FONTES.txt dentro do pacote diz de onde veio cada parte,"
+            echo "e o script que o compilou vai junto. O Node.js é MIT (LICENSE dentro do pacote)."
+            echo
+            echo '```'
+            cat pacotes/SHA256SUMS.txt
+            echo '```'
+          } > notas.md
+          gh release create "$tag" pacotes/* --target "$GITHUB_SHA" \
+            --title "Node.js $node_version e FFmpeg $ffmpeg_version para Android (rodada $GITHUB_RUN_NUMBER)" \
+            --notes-file notas.md
+          cat notas.md >> "$GITHUB_STEP_SUMMARY"
