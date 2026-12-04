@@ -498,3 +498,54 @@ jobs:
         run: |
           xcrun simctl spawn "$UDID" "$T/node-cli" "$T/canvas.test.mjs" \
             "$T/pacote" "$T/Frameworks/NapiCanvas.framework/NapiCanvas"
+
+  # Os pacotes do aparelho numa Release, só quando tudo compilou e os testes no
+  # simulador (o executor, o canvas e o app hospedeiro) passaram.
+  release:
+    name: Release
+    needs: [host, canvas, teste-simulador, canvas-teste]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: '*-ios-aparelho'
+          path: partes
+          merge-multiple: true
+
+      - name: Pacotes e Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node_version=$(sed -n 's/^VERSAO=//p' node/build-node-ios.sh)
+          ffmpeg_version=$(sed -n 's/^FFMPEG="ffmpeg|[^|]*|\([^|]*\)|.*/\1/p' ffmpeg/build-ffmpeg-ios.sh)
+          canvas_version=$(sed -n 's/^CANVAS_TAG=//p' canvas/build-canvas-ios.sh)
+          [ -n "$node_version" ] && [ -n "$ffmpeg_version" ] && [ -n "$canvas_version" ] ||
+            { echo "versões não encontradas nos scripts" >&2; exit 1; }
+          # Os .tar vieram do macOS com os modos (o executável e as bibliotecas): só comprimidos aqui.
+          tar -tf partes/host-ios-aparelho.tar | grep -qx './Host.app/Host' || { echo "o pacote do hospedeiro não tem o Host.app/Host" >&2; exit 1; }
+          tar -tf partes/canvas-ios-aparelho.tar | grep -qx './NapiCanvas.framework/NapiCanvas' || { echo "o pacote do canvas não tem o NapiCanvas" >&2; exit 1; }
+          mkdir -p pacotes
+          gzip -9 -c partes/host-ios-aparelho.tar > "pacotes/host-node-$node_version-ffmpeg-$ffmpeg_version-ios-arm64.tar.gz"
+          gzip -9 -c partes/canvas-ios-aparelho.tar > "pacotes/napi-canvas-$canvas_version-ios-arm64.tar.gz"
+          (cd pacotes && sha256sum *.tar.gz > SHA256SUMS.txt)
+          tag="ios-arm64-r${GITHUB_RUN_NUMBER}"
+          {
+            echo "App hospedeiro (Host.app, sem assinatura) com o Node.js $node_version e o FFmpeg $ffmpeg_version LGPL,"
+            echo "e o @napi-rs/canvas $canvas_version, para iPhone (arm64, iOS 15.4 ou mais novo), compilados pelos scripts"
+            echo "deste repositório no commit $GITHUB_SHA (rodada $GITHUB_RUN_ID)."
+            echo
+            echo "O FFmpeg é LGPL 2.1 ou mais nova, em frameworks dinâmicos; o hospedeiro é MIT; cada pacote leva o"
+            echo "FONTES.txt (de onde veio cada parte), a pasta licencas e o script que o compilou."
+            echo
+            echo '```'
+            cat pacotes/SHA256SUMS.txt
+            echo '```'
+          } > notas.md
+          gh release create "$tag" pacotes/* --target "$GITHUB_SHA" \
+            --title "iPhone: hospedeiro, Node.js $node_version, FFmpeg $ffmpeg_version LGPL e canvas $canvas_version (rodada $GITHUB_RUN_NUMBER)" \
+            --notes-file notas.md
+          cat notas.md >> "$GITHUB_STEP_SUMMARY"
