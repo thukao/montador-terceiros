@@ -36,6 +36,9 @@ TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
 READELF="$TC/bin/llvm-readelf"
 [ -x "$TC/bin/${TRIPLE}${API}-clang" ] || { echo "NDK sem o clang de $TRIPLE$API em $TC" >&2; exit 2; }
 log() { echo "[node-android] $*"; }
+# Este script pelo caminho completo: depois do cd para o fonte, "node/..." seria
+# o link node -> out/Release/node que o make do Node cria lá.
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 SRC="$WORK/node-$VERSION"
 # O fonte é extraído de novo quando a versão ou as mudanças abaixo mudam.
@@ -134,7 +137,7 @@ grep -q AArch64 <<< "$header" || { echo "node não é AArch64" >&2; exit 1; }
 grep -qE 'FLAGS_1.*PIE' <<< "$dyn" || { echo "node não é PIE" >&2; exit 1; }
 
 cp LICENSE "$OUT/LICENSE"
-cp "${BASH_SOURCE[0]}" "$OUT/build-node-android.sh"
+cp "$SELF" "$OUT/build-node-android.sh"
 {
   echo "Node.js $VERSION para Android (arm64-v8a, Android 10 ou mais novo), compilado"
   echo "pelo build-node-android.sh desta pasta com o NDK $(basename "$NDK")."
