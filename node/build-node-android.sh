@@ -38,7 +38,9 @@ READELF="$TC/bin/llvm-readelf"
 log() { echo "[node-android] $*"; }
 
 SRC="$WORK/node-$VERSION"
-if [ ! -f "$SRC/.montador-fonte" ] || [ "$(cat "$SRC/.montador-fonte")" != "$SHA256" ]; then
+# O fonte é extraído de novo quando a versão ou as mudanças abaixo mudam.
+MARCA="$SHA256 mudancas-2"
+if [ ! -f "$SRC/.montador-fonte" ] || [ "$(cat "$SRC/.montador-fonte")" != "$MARCA" ]; then
   rm -rf "$SRC"
   tarball="$WORK/node-$VERSION.tar.xz"
   log "baixando o Node $VERSION"
@@ -66,7 +68,15 @@ if [ ! -f "$SRC/.montador-fonte" ] || [ "$(cat "$SRC/.montador-fonte")" != "$SHA
     END { if (!done) exit 1 }
   ' "$th" > "$th.novo" || { echo "o trecho do trap-handler mudou em $th" >&2; exit 1; }
   mv "$th.novo" "$th"
-  echo "$SHA256" > "$SRC/.montador-fonte"
+  # O zlib do Chromium, no Android, lê os recursos do processador pela
+  # cpufeatures do NDK (android_getCpuFeatures), que o gyp do Node não compila:
+  # o link para em "undefined symbol: android_getCpuFeatures". No arm64 o
+  # caminho do Linux (getauxval, na libc do Android) dá a mesma resposta.
+  zg="$SRC/deps/zlib/zlib.gyp"
+  n=$(grep -c "'defines': \[ 'ARMV8_OS_ANDROID' \]" "$zg" || true)
+  [ "$n" = 2 ] || { echo "esperava 2 defines ARMV8_OS_ANDROID em $zg, achei $n" >&2; exit 1; }
+  sed -i "s/'defines': \[ 'ARMV8_OS_ANDROID' \]/'defines': [ 'ARMV8_OS_LINUX' ]/" "$zg"
+  echo "$MARCA" > "$SRC/.montador-fonte"
 fi
 
 # O que o android_configure.py do Node faz, com o ccache na frente do

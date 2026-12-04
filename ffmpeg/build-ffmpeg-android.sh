@@ -205,6 +205,11 @@ build_x265() {
   ninja -C build install
   rm -f "$PREFIX/lib/libx265.a"
   printf 'CREATE %s\nADDLIB build/libx265.a\nADDLIB build/libx265_main10.a\nSAVE\nEND\n' "$PREFIX/lib/libx265.a" | "$AR" -M
+  # O x265.pc de fábrica copia as bibliotecas implícitas do clang++ do NDK
+  # (-lc++, -l:libunwind.a) num formato que o link não aceita
+  # ("-l-l:libunwind.a"), e o FFmpeg não acha o x265. O C++ entra estático.
+  sed -i 's/^Libs.private:.*/Libs.private: -lc++_static -lc++abi -lm -ldl/' "$PREFIX/lib/pkgconfig/x265.pc"
+  grep -q '^Libs.private: -lc++_static -lc++abi -lm -ldl$' "$PREFIX/lib/pkgconfig/x265.pc"
 }
 
 build_svtav1() {
@@ -313,7 +318,8 @@ build_ffmpeg() {
     --disable-doc --disable-ffplay --disable-debug \
     --enable-pthreads --enable-zlib --enable-iconv --enable-jni --enable-mediacodec --disable-indev=android_camera \
     --enable-libx264 --enable-libx265 --enable-libsvtav1 --enable-libvpx --enable-libdav1d \
-    --enable-libmp3lame --enable-libopus --enable-libzimg --enable-libfreetype --enable-libharfbuzz --enable-whisper
+    --enable-libmp3lame --enable-libopus --enable-libzimg --enable-libfreetype --enable-libharfbuzz --enable-whisper ||
+    { tail -n 80 ffbuild/config.log >&2; exit 1; }
   make -j"$JOBS" && make install
 }
 
