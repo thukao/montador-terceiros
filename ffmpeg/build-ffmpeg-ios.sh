@@ -380,6 +380,9 @@ tar -C "$TMP" -xf "$PREFIX/fftools/objs.tar"
 # shellcheck disable=SC2086
 "$CC" $CFLAGS -I"$PREFIX/include" -c "$FFEXEC/copia.c" -o "$TMP/copia.o"
 EXTRALIBS=$(cat "$PREFIX/fftools/extralibs")
+# O resman das fftools descompacta o CSS e o HTML do -print_graphs com o zlib,
+# que fica nas extralibs das bibliotecas e não nas das fftools: o do sistema.
+EXTRALIBS="$EXTRALIBS -lz"
 FRAMEWORKS=()
 for l in $FFLIBS; do FRAMEWORKS+=(-framework "lib$l"); done
 liga_copia() { # <nome> <lista de objetos>
