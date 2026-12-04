@@ -1,5 +1,6 @@
-# Compila as partes nativas do Montador para iOS (arm64, iOS 15.4 ou mais novo)
-# e publica numa Release deste repositório. Roda quando alguém pede (Actions →
+# Compila as partes nativas do Montador para iOS (arm64, iOS 15.4 ou mais novo),
+# testa o executor do FFmpeg no Node do iOS dentro do simulador do iPhone e
+# publica numa Release deste repositório. Roda quando alguém pede (Actions →
 # iOS → Run workflow) ou quando um script do iOS muda.
 name: iOS
 
@@ -9,6 +10,10 @@ on:
     branches: [main]
     paths:
       - node/build-node-ios.sh
+      - ffmpeg/build-ffmpeg-ios.sh
+      - ffmpeg/build-ffexec-node-ios.sh
+      - ffmpeg/ffexec/**
+      - ffmpeg/teste/**
       - .github/workflows/ios.yml
 
 permissions:
@@ -29,16 +34,28 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Xcode
+        id: xcode
+        run: echo "versao=$(xcodebuild -version | tr '\n' ' ' | tr -s ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      # O Node já compilado com este script e este Xcode: não compila de novo.
+      - uses: actions/cache/restore@v4
+        id: pronto
+        with:
+          path: saida
+          key: node-ios-saida-${{ matrix.fatia }}-${{ hashFiles('node/build-node-ios.sh') }}-${{ steps.xcode.outputs.versao }}
+
       - name: ccache e python
+        if: steps.pronto.outputs.cache-hit != 'true'
         run: |
           brew install -q ccache
           command -v python3.12 || brew install -q python@3.12
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
-          xcodebuild -version
 
       # O ccache vai para o cache do GitHub mesmo quando a compilação falha: a
       # rodada seguinte retoma de onde parou.
       - uses: actions/cache/restore@v4
+        if: steps.pronto.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/ccache
           key: node-ios-${{ matrix.fatia }}-${{ hashFiles('node/build-node-ios.sh') }}-${{ github.run_id }}
@@ -47,57 +64,154 @@ jobs:
             node-ios-${{ matrix.fatia }}-
 
       - name: Compilar
+        if: steps.pronto.outputs.cache-hit != 'true'
         run: |
           ccache --max-size=4G
           ccache --zero-stats
           node/build-node-ios.sh "$RUNNER_TEMP/node-work" saida "${{ matrix.fatia }}"
           ccache --show-stats
-          # Em tar, que guarda o bit de execução (o artefato do Actions perde).
-          tar -C saida -cf "node-ios-${{ matrix.fatia }}.tar" .
 
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.pronto.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/ccache
           key: node-ios-${{ matrix.fatia }}-${{ hashFiles('node/build-node-ios.sh') }}-${{ github.run_id }}
 
+      - uses: actions/cache/save@v4
+        if: steps.pronto.outputs.cache-hit != 'true'
+        with:
+          path: saida
+          key: node-ios-saida-${{ matrix.fatia }}-${{ hashFiles('node/build-node-ios.sh') }}-${{ steps.xcode.outputs.versao }}
+
+      # Em tar, que guarda o bit de execução (o artefato do Actions perde).
+      - run: tar -C saida -cf "node-ios-${{ matrix.fatia }}.tar" .
       - uses: actions/upload-artifact@v4
         with:
           name: node-ios-${{ matrix.fatia }}
           path: node-ios-${{ matrix.fatia }}.tar
           retention-days: 7
 
-  # As duas fatias num NodeMobile.xcframework (o app do aparelho usa a fatia
-  # ios-arm64; o teste no simulador, a ios-arm64-simulator).
-  node-xcframework:
-    name: Node.js (xcframework)
-    needs: node
+  ffmpeg:
+    name: FFmpeg (${{ matrix.fatia }})
     runs-on: macos-26
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        fatia: [aparelho, simulador]
+    concurrency:
+      group: ios-ffmpeg-${{ matrix.fatia }}-${{ github.ref }}
+      cancel-in-progress: true
     steps:
+      - uses: actions/checkout@v5
+
+      - name: Ferramentas
+        run: brew install -q cmake meson ninja pkg-config autoconf automake libtool
+
+      # As partes já compiladas (com a versão e a receita de cada uma) vão para
+      # o cache mesmo quando a rodada falha: a seguinte só refaz o que falta.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-work/prefix-${{ matrix.fatia }}
+          key: ffmpeg-ios-${{ matrix.fatia }}-${{ hashFiles('ffmpeg/build-ffmpeg-ios.sh', 'ffmpeg/ffexec/**') }}-${{ github.run_id }}
+          restore-keys: |
+            ffmpeg-ios-${{ matrix.fatia }}-${{ hashFiles('ffmpeg/build-ffmpeg-ios.sh', 'ffmpeg/ffexec/**') }}-
+            ffmpeg-ios-${{ matrix.fatia }}-
+
+      - name: Compilar
+        run: ffmpeg/build-ffmpeg-ios.sh "$RUNNER_TEMP/ffmpeg-work" saida "${{ matrix.fatia }}"
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/ffmpeg-work/prefix-${{ matrix.fatia }}
+          key: ffmpeg-ios-${{ matrix.fatia }}-${{ hashFiles('ffmpeg/build-ffmpeg-ios.sh', 'ffmpeg/ffexec/**') }}-${{ github.run_id }}
+
+      - run: tar -C saida -cf "ffmpeg-ios-${{ matrix.fatia }}.tar" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-ios-${{ matrix.fatia }}
+          path: ffmpeg-ios-${{ matrix.fatia }}.tar
+          retention-days: 7
+
+  # O addon do Node do executor, por fatia (precisa do Node e do FFmpeg dela).
+  ffexec-node:
+    name: Addon do executor (${{ matrix.fatia }})
+    needs: [node, ffmpeg]
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        fatia: [aparelho, simulador]
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          pattern: node-ios-*
+          pattern: '*-ios-${{ matrix.fatia }}'
+          path: partes
+          merge-multiple: true
+      - name: Compilar
+        run: |
+          mkdir -p node ff
+          tar -C node -xf "partes/node-ios-${{ matrix.fatia }}.tar"
+          tar -C ff -xf "partes/ffmpeg-ios-${{ matrix.fatia }}.tar"
+          ffmpeg/build-ffexec-node-ios.sh ff node saida "${{ matrix.fatia }}"
+          tar -C saida -cf "ffexec-node-ios-${{ matrix.fatia }}.tar" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffexec-node-ios-${{ matrix.fatia }}
+          path: ffexec-node-ios-${{ matrix.fatia }}.tar
+          retention-days: 7
+
+  # O executor de ponta a ponta: o Node do iOS roda o ffexec.test.mjs dentro
+  # do simulador do iPhone, com o addon e as cópias do ffmpeg.
+  teste-simulador:
+    name: Teste no simulador
+    needs: [node, ffmpeg, ffexec-node]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: '*-ios-simulador'
           path: partes
           merge-multiple: true
 
-      - name: Juntar
+      - name: Montar
         run: |
-          for f in aparelho simulador; do mkdir -p "f/$f" && tar -C "f/$f" -xf "partes/node-ios-$f.tar"; done
-          mkdir -p saida
-          xcodebuild -create-xcframework \
-            -framework f/aparelho/NodeMobile.framework \
-            -framework f/simulador/NodeMobile.framework \
-            -output saida/NodeMobile.xcframework
-          cp -R f/aparelho/include saida/include
-          cp f/aparelho/LICENSE f/aparelho/build-node-ios.sh saida/
-          { cat f/aparelho/FONTES.txt; echo; cat f/simulador/FONTES.txt; } > saida/FONTES.txt
-          # As duas fatias vêm do mesmo fonte: os cabeçalhos têm de ser iguais.
-          diff -r f/aparelho/include f/simulador/include
-          ls -R saida | head -n 40
-          tar -C saida -cf node-ios-xcframework.tar .
+          T="$RUNNER_TEMP/teste"
+          mkdir -p "$T/Frameworks" node ff fx
+          tar -C node -xf partes/node-ios-simulador.tar
+          tar -C ff -xf partes/ffmpeg-ios-simulador.tar
+          tar -C fx -xf partes/ffexec-node-ios-simulador.tar
+          cp -R node/NodeMobile.framework ff/Frameworks/*.framework fx/FFExecNode.framework "$T/Frameworks/"
+          SYSROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.4-simulator -isysroot "$SYSROOT" \
+            ffmpeg/teste/node-cli.c -F "$T/Frameworks" -framework NodeMobile \
+            -Wl,-rpath,@executable_path/Frameworks -o "$T/node-cli"
+          cp ffmpeg/teste/ffexec.test.mjs "$T/"
+          # O simulador no Mac com chip da Apple só roda código assinado (ad hoc basta).
+          for f in "$T"/Frameworks/*.framework; do codesign -f -s - "$f/$(basename "$f" .framework)"; done
+          codesign -f -s - "$T/node-cli"
+          echo "T=$T" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: node-ios-xcframework
-          path: node-ios-xcframework.tar
-          retention-days: 7
+      - name: Simulador
+        run: |
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for rt, xs in sorted(d.items(), reverse=True) if "iOS" in rt for x in xs if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Testar
+        run: |
+          set -o pipefail
+          xcrun simctl spawn "$UDID" "$T/node-cli" "$T/ffexec.test.mjs" "$T/Frameworks/FFExecNode.framework/FFExecNode" 2>&1 | tee saida-teste.txt
+          # Nada das execuções vazou para o stdout do processo (no app ele é o canal do hospedeiro).
+          if grep -E 'progress=end|"codec_type"|lavfi\.signalstats' saida-teste.txt; then
+            echo "uma execução escreveu no stdout do processo" >&2; exit 1
+          fi
