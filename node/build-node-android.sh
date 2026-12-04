@@ -47,8 +47,25 @@ if [ ! -f "$SRC/.montador-fonte" ] || [ "$(cat "$SRC/.montador-fonte")" != "$SHA
   [ "$got" = "$SHA256" ] || { echo "o SHA-256 de node-$VERSION.tar.xz é $got, esperado $SHA256" >&2; exit 1; }
   tar -xJf "$tarball" -C "$WORK"
   rm -f "$tarball"
-  # O patch do android-configure: o trap-handler do V8 não existe no Android.
-  ( cd "$SRC" && patch -f ./deps/v8/src/trap-handler/trap-handler.h < ./android-patches/trap-handler.h.patch )
+  # O que o android-patches/trap-handler.h.patch do Node faz: o trap-handler
+  # do V8 desligado (o GYP_DEFINES OS=android vale também para as ferramentas
+  # que rodam na máquina que compila). O patch não aplica mais no V8 da 24
+  # (o texto em volta mudou), então o desligamento vai logo depois da cadeia
+  # de #if que o define, e a compilação para se o trecho não for achado.
+  th="$SRC/deps/v8/src/trap-handler/trap-handler.h"
+  awk '
+    { print }
+    /^\/\/ Everything else is unsupported\.$/ { tail = 1; next }
+    tail && /^#endif/ {
+      print "// Montador (Android): como o android-patches/trap-handler.h.patch do Node."
+      print "#undef V8_TRAP_HANDLER_VIA_SIMULATOR"
+      print "#undef V8_TRAP_HANDLER_SUPPORTED"
+      print "#define V8_TRAP_HANDLER_SUPPORTED false"
+      tail = 0; done = 1
+    }
+    END { if (!done) exit 1 }
+  ' "$th" > "$th.novo" || { echo "o trecho do trap-handler mudou em $th" >&2; exit 1; }
+  mv "$th.novo" "$th"
   echo "$SHA256" > "$SRC/.montador-fonte"
 fi
 

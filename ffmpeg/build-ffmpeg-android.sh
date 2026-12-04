@@ -183,13 +183,23 @@ build_x265() {
   # 8 e 10 bits num libx265.a só (o "multilib" do x265), como no Windows e no
   # Mac: o export HDR sai em HEVC de 10 bits. Primeiro o de 10 bits, sem a API
   # pública; o de 8 bits o encontra pelo LINKED_10BIT e o llvm-ar junta os dois.
-  local opts=(-DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_PIC=ON -DENABLE_SVE=OFF -DENABLE_SVE2=OFF)
+  #
+  # Sem o toolchain do NDK: o x265 monta o assembly chamando o
+  # CMAKE_CXX_COMPILER direto, e o do toolchain é o clang++ puro (o alvo vai
+  # em outra variável), que monta para x86. O clang++ do NDK com a API no
+  # nome já leva o --target do Android. O dotprod e o i8mm são escolhidos em
+  # tempo de execução (getauxval): os Cortex-A53 não os têm; SVE fica fora.
+  local cmake=(cmake -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX"
+    "-DCMAKE_AR=$AR" "-DCMAKE_RANLIB=$RANLIB" -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
+  local opts=(-DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_PIC=ON -DENABLE_LIBNUMA=OFF
+    -DAARCH64_RUNTIME_CPU_DETECT=ON -DENABLE_SVE=OFF -DENABLE_SVE2=OFF)
   rm -rf build build-10
-  "${CMAKE[@]}" -S source -B build-10 "${opts[@]}" -DHIGH_BIT_DEPTH=ON -DEXPORT_C_API=OFF
+  "${cmake[@]}" -S source -B build-10 "${opts[@]}" -DHIGH_BIT_DEPTH=ON -DEXPORT_C_API=OFF
   ninja -C build-10
   mkdir -p build
   cp build-10/libx265.a build/libx265_main10.a
-  "${CMAKE[@]}" -S source -B build "${opts[@]}" -DEXTRA_LIB=x265_main10.a -DEXTRA_LINK_FLAGS=-L. -DLINKED_10BIT=ON
+  "${cmake[@]}" -S source -B build "${opts[@]}" -DEXTRA_LIB=x265_main10.a -DEXTRA_LINK_FLAGS=-L. -DLINKED_10BIT=ON
   ninja -C build install
   rm -f "$PREFIX/lib/libx265.a"
   printf 'CREATE %s\nADDLIB build/libx265.a\nADDLIB build/libx265_main10.a\nSAVE\nEND\n' "$PREFIX/lib/libx265.a" | "$AR" -M
