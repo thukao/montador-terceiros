@@ -130,6 +130,14 @@ void avpriv_ffexec_log(void *avcl, int level, const char *fmt, va_list vl)
         av_log_default_callback(avcl, level, fmt, vl);
         return;
     }
+    if (e->log_help) {
+        /* Como o log_callback_help: tudo para o stdout, sem nível nem prefixo. */
+        pthread_mutex_lock(&e->lock);
+        if (e->out)
+            vfprintf(e->out, fmt, vl);
+        pthread_mutex_unlock(&e->lock);
+        return;
+    }
     /* Como o av_log_default_callback: o byte de cima é a cor. */
     if (level >= 0)
         level &= 0xff;
@@ -162,11 +170,19 @@ int avpriv_ffexec_get_level(void)
     return e ? e->log_level : av_log_get_level();
 }
 
-void avpriv_ffexec_set_callback(void (*callback)(void *, int, const char *, va_list))
+void avpriv_ffexec_set_callback(void (*callback)(void *, int, const char *, va_list), int help)
 {
-    /* Numa execução, o log já tem dono (o -report e o -show_log ficam sem efeito). */
-    if (!avpriv_ffexec_current())
+    AVFFExec *e = avpriv_ffexec_current();
+    /* Numa execução, o log já tem dono: o log_callback_help (-version, -h)
+     * manda o log dela para o stdout dela; o -report e o -show_log ficam sem
+     * efeito e o log volta ao stderr dela. */
+    if (!e) {
         av_log_set_callback(callback);
+        return;
+    }
+    pthread_mutex_lock(&e->lock);
+    e->log_help = help;
+    pthread_mutex_unlock(&e->lock);
 }
 
 /* --- stdout, stderr, exit e sinais das fftools --------------------------- */

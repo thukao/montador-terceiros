@@ -52,6 +52,9 @@ typedef struct AVFFExec {
     /** O nível de log desta execução (-v, -loglevel); começa em AV_LOG_INFO. */
     int log_level;
     int print_prefix;
+    /** O log desta execução vai inteiro para o stdout dela, sem nível (o
+     *  log_callback_help das fftools: -version, -buildconf, -h). */
+    int log_help;
     /** Uma linha de log por vez, e o pedido de parada. */
     pthread_mutex_t lock;
     /** O tratador de SIGTERM que o ffmpeg registrou (é o que para a execução). */
@@ -91,6 +94,7 @@ void avpriv_ffexec_exit(int code) __attribute__((noreturn));
 void (*avpriv_ffexec_signal(int sig, void (*handler)(int)))(int);
 void avpriv_ffexec_set_level(int level);
 int avpriv_ffexec_get_level(void);
-void avpriv_ffexec_set_callback(void (*callback)(void *, int, const char *, va_list));
+/** help: o callback é o log_callback_help das fftools (o log vai para o stdout). */
+void avpriv_ffexec_set_callback(void (*callback)(void *, int, const char *, va_list), int help);
 
 #endif /* AVUTIL_FFEXEC_H */

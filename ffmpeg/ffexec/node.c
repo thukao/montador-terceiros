@@ -150,11 +150,13 @@ static void write_text(int fd, const char *s)
     }
 }
 
-/* Avisa o JavaScript do fim (o Run é liberado lá). */
+/* Avisa o JavaScript do fim. O Run é liberado lá (call_js), que pode rodar
+ * antes mesmo de a chamada voltar: depois dela, nada de r. */
 static void finish(Run *r)
 {
-    napi_call_threadsafe_function(r->tsfn, r, napi_tsfn_blocking);
-    napi_release_threadsafe_function(r->tsfn, napi_tsfn_release);
+    napi_threadsafe_function tsfn = r->tsfn;
+    napi_call_threadsafe_function(tsfn, r, napi_tsfn_blocking);
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
 }
 
 static void dispatch(int kind);
@@ -194,6 +196,7 @@ static void *run_main(void *arg)
     e->err            = fdopen(dup(r->fd[2]), "w");
     e->log_level      = AV_LOG_INFO;
     e->print_prefix   = 1;
+    e->log_help       = 0;
     e->on_term        = NULL;
     e->cancel_pending = r->canceled;
     e->exit_code      = 0;
@@ -224,6 +227,7 @@ static void *run_main(void *arg)
     e->fd[0] = e->fd[1] = e->fd[2] = -1;
     e->on_term = NULL;
     e->cancel_pending = 0;
+    e->log_help = 0;
     pthread_mutex_unlock(&e->lock);
     s->restaurar();
 

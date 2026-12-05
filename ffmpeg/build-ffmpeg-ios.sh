@@ -289,14 +289,17 @@ build_ffmpeg() {
   git checkout -q -- . && git clean -qfdx -e .montador-fonte
   muda_fonte_ffmpeg
   # O iconv (conversão do texto das legendas, -sub_charenc) vem da libiconv do
-  # iOS; o configure acha a função, mas não põe a biblioteca na ligação.
+  # iOS; o configure acha a função, mas não põe a biblioteca na ligação. Da
+  # libavdevice, só a entrada lavfi (os geradores, como o testsrc2 e o
+  # anullsrc, como entrada: o engine confere os encoders com eles); nenhuma
+  # câmera, microfone ou saída de som.
   ./configure --prefix="$PREFIX" --enable-cross-compile --target-os=darwin --arch=aarch64 \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" --sysroot="$SYSROOT" \
     --extra-cflags="-target $ALVO -I$PREFIX/include" --extra-cxxflags="-target $ALVO" \
     --extra-objcflags="-target $ALVO" --extra-ldflags="-target $ALVO -L$PREFIX/lib" --extra-libs="-lc++ -liconv" \
     --pkg-config=pkg-config --pkg-config-flags=--static --install-name-dir='@rpath' \
     --disable-autodetect --enable-shared --disable-static --enable-pic \
-    --disable-doc --disable-ffplay --disable-avdevice --disable-network --disable-debug --disable-stripping \
+    --disable-doc --disable-ffplay --disable-indevs --enable-indev=lavfi --disable-outdevs --disable-network --disable-debug --disable-stripping \
     --enable-pthreads --enable-zlib --enable-iconv --enable-videotoolbox --enable-audiotoolbox \
     --enable-libdav1d --enable-libmp3lame --enable-libopus --enable-libzimg --enable-libfreetype --enable-libharfbuzz \
     --enable-whisper ||
@@ -377,7 +380,7 @@ PLIST
   plutil -lint "$1/Info.plist" > /dev/null
 }
 
-FFLIBS="avutil swresample swscale avcodec avformat avfilter"
+FFLIBS="avutil swresample swscale avcodec avformat avfilter avdevice"
 for l in $FFLIBS; do
   src=$(ls "$PREFIX"/lib/lib$l.[0-9]*.dylib | awk 'length < min || !min {min = length; s = $0} END {print s}')
   [ -f "$src" ] || { echo "não achei a lib$l.<versão>.dylib em $PREFIX/lib" >&2; exit 1; }
@@ -442,6 +445,8 @@ check_syms avcodec tem ff_h264_videotoolbox_encoder ff_hevc_videotoolbox_encoder
   ff_libdav1d_decoder ff_libmp3lame_encoder ff_libopus_encoder ff_h264_decoder ff_hevc_decoder ff_aac_encoder
 check_syms avfilter tem ff_af_whisper ff_vf_zscale ff_vf_drawtext ff_vf_overlay ff_af_silencedetect ff_vf_scdet ff_vf_lut3d ff_vf_quadwarp
 check_syms avfilter não-tem ff_vf_perspective ff_vf_hqdn3d ff_vf_eq ff_vf_delogo ff_vf_boxblur ff_vf_smartblur ff_vf_cropdetect
+check_syms avdevice tem ff_lavfi_demuxer
+check_syms avdevice não-tem ff_avfoundation_demuxer ff_audiotoolbox_muxer
 # Os ganchos do executor: exportados pela libavutil e usados pelas outras.
 exp=$("$NM" -gU "$FW/libavutil.framework/libavutil")
 for sym in avpriv_ffexec_pthread_create avpriv_ffexec_fd avpriv_ffexec_install_log avpriv_ffexec_cancel avpriv_ffexec_stdout avpriv_ffexec_exit; do

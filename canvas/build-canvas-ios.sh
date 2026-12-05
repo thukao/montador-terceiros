@@ -74,12 +74,14 @@ fi
 # O build-skia.js não conhece o iOS; o caso novo põe o target_os do Skia, o
 # simulador e o iOS mínimo (o gn do Skia já sabe o resto: o SDK pelo xcrun,
 # -miphoneos-version-min, a libc++). O gn do Skia compila o iOS arm64 também
-# para arm64e (o dobro do tempo, e o iPhone roda o arm64); sai o arm64e.
-git -C "$SRC" checkout -q -- scripts/build-skia.js
+# para arm64e (o dobro do tempo, e o iPhone roda o arm64); sai o arm64e. A
+# pasta das fontes do sistema (GlobalFonts.loadSystemFonts) só existe para o
+# Windows, o macOS, o Linux e o Android: no iOS é a mesma do macOS.
+git -C "$SRC" checkout -q -- scripts/build-skia.js src/global_fonts.rs
 git -C "$SRC/skia" checkout -q -- gn/skia/BUILD.gn
-node - "$SRC/scripts/build-skia.js" "$SRC/skia/gn/skia/BUILD.gn" <<'JS'
+node - "$SRC/scripts/build-skia.js" "$SRC/skia/gn/skia/BUILD.gn" "$SRC/src/global_fonts.rs" <<'JS'
 const fs = require('node:fs')
-const [script, gn] = process.argv.slice(2)
+const [script, gn, fontes] = process.argv.slice(2)
 function trocar(file, antes, depois) {
   const s = fs.readFileSync(file, 'utf8')
   const n = s.split(antes).length - 1
@@ -99,6 +101,7 @@ trocar(script, "  case 'aarch64-linux-android':\n", `  case 'aarch64-apple-ios':
   case 'aarch64-linux-android':
 `)
 trocar(gn, '        "-arch",\n        "arm64",\n        "-arch",\n        "arm64e",\n', '        "-arch",\n        "arm64",\n')
+trocar(fontes, '#[cfg(target_os = "macos")]\nconst FONT_PATH', '#[cfg(any(target_os = "macos", target_os = "ios"))]\nconst FONT_PATH')
 JS
 
 # --- Skia ---------------------------------------------------------------------

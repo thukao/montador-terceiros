@@ -51,8 +51,17 @@ test('o -version e a licença saem pelo stdout da execução', async () => {
   assert.match(v.stdout, /^ffmpeg version /);
   assert.match(v.stdout, /--enable-videotoolbox/);
   assert.doesNotMatch(v.stdout, /--enable-gpl/);
+  assert.equal(v.stderr, '');
   const l = await run('ffmpeg', ['-hide_banner', '-L']);
   assert.match(l.stdout, /GNU Lesser General Public/);
+  const h = await run('ffprobe', ['-hide_banner', '-h']);
+  assert.equal(h.code, 0, h.stderr);
+  assert.match(h.stdout, /usage: ffprobe /);
+  // A execução seguinte (na mesma cópia, a primeira livre) volta a ter o log no stderr.
+  const depois = await run('ffmpeg', ['-hide_banner', '-f', 'lavfi', '-i', 'nullsrc=duration=0.04', '-f', 'null', '-']);
+  assert.equal(depois.code, 0, depois.stderr);
+  assert.equal(depois.stdout, '');
+  assert.match(depois.stderr, /Output #0, null/);
 });
 
 test('os encoders e filtros do iPhone, sem os GPL', async () => {
@@ -85,6 +94,22 @@ test('o ffprobe com arquivo que não existe falha sem derrubar o processo', asyn
   const r = await run('ffprobe', ['-v', 'error', path.join(work, 'nao-existe.mp4')]);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /No such file/);
+});
+
+test('muitas execuções curtas, cada uma pedida logo no fim da anterior', async () => {
+  // O fim de uma execução libera o Run dela no JavaScript e a próxima, pedida
+  // ali, pega memória do mesmo tamanho: a thread que avisou o fim não pode ler
+  // o Run depois do aviso (o app do simulador caiu assim, com o abort no mutex
+  // do napi_call_threadsafe_function). Depende da ordem das threads: são
+  // muitas voltas para dar chance ao erro aparecer.
+  const missing = path.join(work, 'nao-existe.mp4');
+  const streams = [];
+  for (let i = 0; i < 300; i++) {
+    const p = start('ffprobe', ['-v', 'error', missing]);
+    streams.push(Promise.all([collect(p.out), collect(p.err)]));
+    assert.equal(await p.exited, 1);
+  }
+  await Promise.all(streams);
 });
 
 test('dois ffmpeg ao mesmo tempo, um alimentando o outro por pipe (como o export)', async () => {

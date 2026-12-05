@@ -40,7 +40,7 @@ dentro do app e o FFmpeg também, pelo executor `ffexec`.
 | Parte | Script | Saída |
 |---|---|---|
 | Node.js 24 LTS para iOS, da receita [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) num commit fixo | `node/build-node-ios.sh` | `NodeMobile.framework`, `include/` |
-| FFmpeg 9 LGPL para iOS, em frameworks dinâmicos, com VideoToolbox, AudioToolbox, dav1d, LAME, Opus, zimg, FreeType, HarfBuzz e whisper.cpp (Metal) | `ffmpeg/build-ffmpeg-ios.sh` | `Frameworks/lib*.framework` e as cópias do executor |
+| FFmpeg 9 LGPL para iOS, em frameworks dinâmicos, com VideoToolbox, AudioToolbox, dav1d, LAME, Opus, zimg, FreeType, HarfBuzz e whisper.cpp (Metal); da libavdevice, só a entrada `lavfi` (os geradores como entrada) | `ffmpeg/build-ffmpeg-ios.sh` | `Frameworks/lib*.framework` e as cópias do executor |
 | `ffexec`: as `fftools` do FFmpeg como biblioteca, várias execuções ao mesmo tempo, cada uma com o seu stdin, stdout, stderr, nível de log e cancelamento; e o addon N-API que o Node chama | `ffmpeg/ffexec/`, `ffmpeg/build-ffexec-node-ios.sh` | `FFExecNode.framework` |
 | `quadwarp`: filtro LGPL que leva os quatro cantos da imagem para quatro pontos; dá, pixel a pixel, o que o Montador pede ao `perspective` (GPL, fora do FFmpeg do iOS) | `ffmpeg/ffexec/vf_quadwarp.c` | dentro da `libavfilter` |
 | `@napi-rs/canvas` 1.0.9 (com o Skia) para o Node do iOS | `canvas/build-canvas-ios.sh` | `NapiCanvas.framework` |

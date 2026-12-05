@@ -52,6 +52,7 @@ int ffexec_main(int argc, char **argv);
 #define signal(sig, handler) avpriv_ffexec_signal(sig, handler)
 #define av_log_set_level(level) avpriv_ffexec_set_level(level)
 #define av_log_get_level() avpriv_ffexec_get_level()
-#define av_log_set_callback(callback) avpriv_ffexec_set_callback(callback)
+/* O log_callback_help vem do cmdutils.h, que toda fftool inclui antes de usar isto. */
+#define av_log_set_callback(callback) avpriv_ffexec_set_callback(callback, (callback) == log_callback_help)
 
 #endif /* FFEXEC_FFTOOLS_H */
