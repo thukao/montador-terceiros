@@ -139,7 +139,8 @@ test('o log é de cada execução, no nível de cada uma', async () => {
   const [info, quiet] = await Promise.all([run('ffmpeg', ['-hide_banner', ...silent]), run('ffmpeg', ['-hide_banner', '-v', 'error', ...silent])]);
   assert.equal(info.code, 0, info.stderr);
   assert.equal(quiet.code, 0, quiet.stderr);
-  assert.match(info.stderr, /\[silencedetect @ [^\]]+\] silence_start: 0/);
+  // O FFmpeg 9 dá à instância do filtro o nome do grafo (Parsed_silencedetect_0).
+  assert.match(info.stderr, /\[Parsed_silencedetect_0 @ [^\]]+\] silence_start: 0/);
   assert.equal(quiet.stderr, '');
 });
 
