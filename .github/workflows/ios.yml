@@ -435,6 +435,15 @@ jobs:
           path: saida
           key: canvas-ios-saida-${{ matrix.fatia }}-${{ hashFiles('canvas/build-canvas-ios.sh') }}-${{ steps.xcode.outputs.versao }}
 
+      # Assinado ad hoc depois do cache (que guarda a saída do script): quem
+      # instala assina de novo (sem assinatura nenhuma, o .ipa assinado pelo ESign
+      # foi recusado pelo iPhone).
+      - name: Assinar
+        run: |
+          codesign -f -s - --timestamp=none saida/NapiCanvas.framework
+          codesign --verify --strict saida/NapiCanvas.framework
+          codesign -d saida/NapiCanvas.framework/NapiCanvas
+
       - run: tar -C saida -cf "canvas-ios-${{ matrix.fatia }}.tar" .
       - uses: actions/upload-artifact@v4
         with:
@@ -534,7 +543,7 @@ jobs:
           (cd pacotes && sha256sum *.tar.gz > SHA256SUMS.txt)
           tag="ios-arm64-r${GITHUB_RUN_NUMBER}"
           {
-            echo "App hospedeiro (Host.app, sem assinatura) com o Node.js $node_version e o FFmpeg $ffmpeg_version LGPL,"
+            echo "App hospedeiro (Host.app, assinado ad hoc: quem instala assina de novo) com o Node.js $node_version e o FFmpeg $ffmpeg_version LGPL,"
             echo "e o @napi-rs/canvas $canvas_version, para iPhone (arm64, iOS 15.4 ou mais novo), compilados pelos scripts"
             echo "deste repositório no commit $GITHUB_SHA (rodada $GITHUB_RUN_ID)."
             echo

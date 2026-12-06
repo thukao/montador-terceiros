@@ -44,7 +44,7 @@ dentro do app e o FFmpeg também, pelo executor `ffexec`.
 | `ffexec`: as `fftools` do FFmpeg como biblioteca, várias execuções ao mesmo tempo, cada uma com o seu stdin, stdout, stderr, nível de log e cancelamento; e o addon N-API que o Node chama | `ffmpeg/ffexec/`, `ffmpeg/build-ffexec-node-ios.sh` | `FFExecNode.framework` |
 | `quadwarp`: filtro LGPL que leva os quatro cantos da imagem para quatro pontos; dá, pixel a pixel, o que o Montador pede ao `perspective` (GPL, fora do FFmpeg do iOS) | `ffmpeg/ffexec/vf_quadwarp.c` | dentro da `libavfilter` |
 | `@napi-rs/canvas` 1.0.9 (com o Skia) para o Node do iOS | `canvas/build-canvas-ios.sh` | `NapiCanvas.framework` |
-| App hospedeiro: abre um pacote JavaScript no Node do app e mostra a página dele num WKWebView, com Keychain, galeria, app Arquivos e compartilhar | `host/build-host-ios.sh` | `Host.app` (sem assinatura) |
+| App hospedeiro: abre um pacote JavaScript no Node do app e mostra a página dele num WKWebView, com Keychain, galeria, app Arquivos e compartilhar | `host/build-host-ios.sh` | `Host.app` (assinado ad hoc; quem instala assina de novo) |
 
 No GitHub: **Actions** → **iOS** → **Run workflow** (macOS com o Xcode). O
 workflow (`.github/workflows/ios.yml`) compila cada parte para o iPhone e para

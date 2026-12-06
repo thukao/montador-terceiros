@@ -7,10 +7,12 @@
 #   host/build-host-ios.sh <saída-do-node> <saída-do-ffmpeg> <saída-do-addon> <pasta-de-saída> aparelho|simulador [pasta-do-app]
 #
 # As saídas são as do node/build-node-ios.sh, do ffmpeg/build-ffmpeg-ios.sh e
-# do ffmpeg/build-ffexec-node-ios.sh, da mesma fatia. O do aparelho sai sem
-# assinatura (o Sideloadly assina tudo na instalação). O do simulador sai
-# assinado ad hoc, com os direitos do Keychain numa seção do executável, como o
-# Xcode faz para o simulador.
+# do ffmpeg/build-ffexec-node-ios.sh, da mesma fatia. As duas fatias saem
+# assinadas ad hoc. No aparelho, a assinatura só reserva o lugar: quem instala
+# (Sideloadly, ESign) assina de novo com o certificado dele. Com os Mach-O sem
+# assinatura, o ESign assinou o .ipa e o iPhone recusou a instalação. O do simulador
+# leva os direitos do Keychain numa seção do executável, como o Xcode faz para o
+# simulador.
 #
 # Roda no macOS arm64 com o Xcode. Sai em <pasta-de-saída>: Host.app e
 # licencas/ (a do hospedeiro e a de cada parte), FONTES.txt e este script.
@@ -111,11 +113,17 @@ for d in "$APP"/Frameworks/*.framework; do
   plutil -lint "$d/Info.plist" > /dev/null || { echo "$(basename "$d") sem Info.plist válido" >&2; exit 1; }
 done
 
+log "assinando ad hoc"
+for d in "$APP"/Frameworks/*.framework; do codesign -f -s - --timestamp=none "$d"; done
+codesign -f -s - --timestamp=none "$APP"
+codesign --verify --deep --strict "$APP"
+# Cada Mach-O do app com a assinatura dele (o --deep não olha um binário solto).
+for bin in "$APP/Host" "$APP"/Frameworks/*.framework/*; do
+  [ -f "$bin" ] || continue
+  case "$(file -b "$bin")" in Mach-O*) ;; *) continue ;; esac
+  codesign -d "$bin" 2> /dev/null || { echo "$(basename "$bin") ficou sem assinatura" >&2; exit 1; }
+done
 if [ "$FATIA" = simulador ]; then
-  log "assinando ad hoc para o simulador"
-  for d in "$APP"/Frameworks/*.framework; do codesign -f -s - --timestamp=none "$d"; done
-  codesign -f -s - --timestamp=none "$APP"
-  codesign --verify --deep --strict "$APP"
   xcrun otool -s __TEXT __entitlements "$APP/Host" | grep -q '^[0-9a-f]' ||
     { echo "o Host do simulador ficou sem a seção dos direitos" >&2; exit 1; }
 fi
